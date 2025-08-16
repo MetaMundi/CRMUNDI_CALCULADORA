@@ -1,7 +1,7 @@
 # calculadora.py
-# CRMundi - Módulo Financeiro / Aba: Calculadora
+# CRMundi - Módulo Financeiro / Aba: Calculadora (visão enxuta)
 # Execução local: streamlit run calculadora.py
-# Papel de usuário: definir env CRMUNDI_ROLE = "Admin" ou "User"
+# Papel de usuário: defina CRMUNDI_ROLE via variável de ambiente ou st.secrets
 
 import os
 import json
@@ -99,6 +99,7 @@ def arred2(val: Decimal) -> Decimal:
     return val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 def calcular_total_a_cobrar(valor_liquido: Decimal, taxa_percentual: Decimal) -> Decimal:
+    # Gross-up: Total = Liquido / (1 - taxa%)
     denom = Decimal("1") - (taxa_percentual / Decimal("100"))
     if denom <= Decimal("0"):
         raise ValueError("Taxa inválida: resultado não definido (denominador <= 0).")
@@ -106,6 +107,7 @@ def calcular_total_a_cobrar(valor_liquido: Decimal, taxa_percentual: Decimal) ->
     return total
 
 def fatiar_em_parcelas(total: Decimal, n: int) -> (Decimal, Decimal):
+    # Retorna (parcela padrão, última parcela ajustada)
     if n <= 0:
         raise ValueError("Número de parcelas deve ser >= 1")
     parcela_bruta = total / Decimal(n)
@@ -125,23 +127,20 @@ def montar_tabela(valor_liquido: Decimal, rates_map: Dict[int, Decimal]) -> pd.D
         if taxa is None:
             linhas.append({
                 "Parcelas": n,
-                "Taxa (%) sobre bruto": None,
-                "Total a Cobrar (R$)": None,
-                "Parcela 1..(n-1) (R$)": None,
-                "Última Parcela (R$)": None
+                "Total (R$)": None,
+                "Valor por Parcela (R$)": None,
+                "Última Parcela (R$)": None,  # calculamos mas não exibimos ao consultor
             })
             continue
         total = calcular_total_a_cobrar(valor_liquido, taxa)
         parcela, ultima = fatiar_em_parcelas(total, n)
         linhas.append({
             "Parcelas": n,
-            "Taxa (%) sobre bruto": float(taxa),
-            "Total a Cobrar (R$)": float(arred2(total)),
-            "Parcela 1..(n-1) (R$)": float(parcela),
+            "Total (R$)": float(arred2(total)),
+            "Valor por Parcela (R$)": float(parcela),
             "Última Parcela (R$)": float(ultima),
         })
-    df = pd.DataFrame(linhas)
-    return df
+    return pd.DataFrame(linhas)
 
 # ---------- UI / UX ----------
 st.set_page_config(page_title=APP_TITLE, page_icon="💳", layout="centered")
@@ -167,23 +166,27 @@ st.markdown(
 
 st.title("💳 Calculadora de Parcelas (CRMundi)")
 
+# Carregar config
 try:
     cfg = load_config()
 except Exception as e:
     st.error(f"Erro ao carregar configuração de taxas: {e}")
     st.stop()
 
-role = os.getenv("CRMUNDI_ROLE", "User")
-is_admin = (role.strip().lower() == "admin")
+# Papel (env ou secrets)
+role = os.getenv("CRMUNDI_ROLE") or st.secrets.get("CRMUNDI_ROLE", "User")
+is_admin = (str(role).strip().lower() == "admin")
 
+# --- Parâmetros
 st.markdown('<div class="crm-card">', unsafe_allow_html=True)
 st.markdown('<div class="crm-title">1) Parâmetros da Cotação</div>', unsafe_allow_html=True)
 col1, col2 = st.columns([1.2, 1])
 
+adquirentes_nomes = cfg.get_adquirentes_nomes()
 adquirente_nome = col1.selectbox(
     "Maquininha / Adquirente",
-    options=[a["nome"] for a in json.load(open(CONFIG_PATH, "r", encoding="utf-8"))["adquirentes"]],
-    index=0,
+    options=adquirentes_nomes,
+    index=adquirentes_nomes.index(DEFAULT_ACQUIRER) if DEFAULT_ACQUIRER in adquirentes_nomes else 0,
     help="Selecione a adquirente (maquininha) usada por esta agência."
 )
 
@@ -206,74 +209,71 @@ def parse_money(txt: str) -> Optional[Decimal]:
         return None
 
 valor_liquido = parse_money(valor_liquido_input)
-
-# construir mapa de taxas da adquirente selecionada
-raw_cfg = json.load(open(CONFIG_PATH, "r", encoding="utf-8"))
-rates_map = {}
-for a in raw_cfg["adquirentes"]:
-    if a["nome"] == adquirente_nome:
-        for r in a["taxas"]:
-            rates_map[int(r["parcelas"])] = Decimal(str(r["taxa_percentual_sobre_bruto"]))
-
+rates_map = cfg.get_rates_map(adquirente_nome)
 if not rates_map:
     st.warning("⚠️ Não há taxas configuradas para esta adquirente. Peça ao Admin para configurar.")
 st.markdown('</div>', unsafe_allow_html=True)
 
+# --- Tabela (VISÃO ENXUTA)
 st.markdown('<div class="crm-card">', unsafe_allow_html=True)
 st.markdown('<div class="crm-title">2) Tabela de Parcelas</div>', unsafe_allow_html=True)
-st.markdown('<div class="crm-subtle">Com base nas taxas da adquirente, mostramos o total a cobrar e a parcela para 1 a 12x. As parcelas são arredondadas a 2 casas e a última parcela é ajustada para fechar o total.</div>', unsafe_allow_html=True)
+st.markdown('<div class="crm-subtle">Mostramos apenas o essencial para o consultor: Parcelas, Valor por Parcela e Total.</div>', unsafe_allow_html=True)
 
 if valor_liquido is None:
     st.info("Informe um **valor líquido** válido para ver a simulação.")
 else:
     try:
-        tabela = montar_tabela(valor_liquido, rates_map)
+        tabela_full = montar_tabela(valor_liquido, rates_map)
+
+        # Visão para o consultor (sem taxa e sem última parcela)
+        tabela_view = tabela_full[["Parcelas", "Valor por Parcela (R$)", "Total (R$)"]]
+
         st.dataframe(
-            tabela.style.format({
-                "Taxa (%) sobre bruto": "{:.2f}",
-                "Total a Cobrar (R$)": "R$ {:.2f}",
-                "Parcela 1..(n-1) (R$)": "R$ {:.2f}",
-                "Última Parcela (R$)": "R$ {:.2f}",
+            tabela_view.style.format({
+                "Valor por Parcela (R$)": "R$ {:.2f}",
+                "Total (R$)": "R$ {:.2f}",
             }),
             use_container_width=True,
             hide_index=True
         )
+
         parcelas_destaque = st.slider("Destacar simulação em:", 1, MAX_PARCELAS, 6)
-        destaque = tabela[tabela["Parcelas"] == parcelas_destaque].iloc[0]
+        destaque = tabela_view[tabela_view["Parcelas"] == parcelas_destaque].iloc[0]
+
         st.success(
             f"**{parcelas_destaque}x** • "
-            f"Total a cobrar **R$ {destaque['Total a Cobrar (R$)']:.2f}** • "
-            f"Parcelas **R$ {destaque['Parcela 1..(n-1) (R$)']:.2f}** "
-            f"(última **R$ {destaque['Última Parcela (R$)']:.2f}**)"
+            f"Parcela **R$ {destaque['Valor por Parcela (R$)']:.2f}** • "
+            f"Total **R$ {destaque['Total (R$)']:.2f}**"
         )
     except Exception as e:
         st.error(f"Erro no cálculo: {e}")
 
 st.markdown('</div>', unsafe_allow_html=True)
 
+# --- Explicação
 with st.expander("ℹ️ Como calculamos (resumo)"):
     st.markdown(
         """
         **Lógica**  
         • A taxa da tabela é um percentual **sobre o bruto** cobrado do cliente.  
-        • Fazemos *gross-up*: **Total = Líquido ÷ (1 − taxa%)**.  
-        • A parcela é o total dividido por *n*.  
-        • Arredondamos cada parcela a 2 casas e ajustamos a **última** para garantir que a soma feche o total.  
+        • Gross-up: **Total = Líquido ÷ (1 − taxa%)**.  
+        • A parcela é o total dividido por *n*, com arredondamento a 2 casas; a **última parcela** é ajustada internamente para fechar o total (não exibida aqui).  
         """
     )
 
+# --- Configuração (Admin)
 if is_admin:
     st.markdown('<div class="crm-card">', unsafe_allow_html=True)
     st.markdown('<div class="crm-title">3) Configuração de Taxas (Admin)</div>', unsafe_allow_html=True)
-    st.caption("Disponível apenas para usuários com papel **Admin**. Em produção, conecte a um banco de dados e ACLs do CRMundi.")
+    st.caption("Somente Admin. Em produção, persistir em banco (ex.: PostgreSQL) e usar ACLs do CRMundi.")
 
     st.subheader("Adicionar/Editar Adquirente")
     with st.form("form_add_edit_acquirer", clear_on_submit=False):
-        colA, colB = st.columns([1, 1])
-        nome_adq = colA.text_input("Nome da adquirente", value=adquirente_nome)
+        nome_adq = st.text_input("Nome da adquirente", value=adquirente_nome)
 
-        taxas_edit = []
+        # mapa atual (se existir)
         current_map = {}
+        raw_cfg = json.loads(load_config().json())
         for a in raw_cfg["adquirentes"]:
             if a["nome"] == nome_adq:
                 for r in a["taxas"]:
@@ -281,6 +281,7 @@ if is_admin:
 
         st.write("Informe a **taxa % sobre o bruto** para cada número de parcelas:")
         cols = st.columns(4)
+        taxas_edit = []
         for n in range(1, MAX_PARCELAS + 1):
             default_tax = float(current_map.get(n, 0.00))
             val = cols[(n-1) % 4].number_input(
@@ -292,8 +293,7 @@ if is_admin:
 
         submitted = st.form_submit_button("💾 Salvar adquirente e taxas")
         if submitted:
-            raw = json.load(open(CONFIG_PATH, "r", encoding="utf-8"))
-            adquirentes = raw.get("adquirentes", [])
+            adquirentes = raw_cfg.get("adquirentes", [])
             found = None
             for i, a in enumerate(adquirentes):
                 if a["nome"] == nome_adq:
@@ -304,28 +304,26 @@ if is_admin:
                 adquirentes.append(novo)
             else:
                 adquirentes[found] = novo
-            raw["adquirentes"] = adquirentes
+            raw_cfg["adquirentes"] = adquirentes
             try:
-                RatesConfig(**raw)  # valida
-                with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                    json.dump(raw, f, ensure_ascii=False, indent=2)
+                RatesConfig(**raw_cfg)  # valida
+                save_config(raw_cfg)
                 st.success(f"Configuração salva para **{nome_adq}**.")
             except Exception as e:
                 st.error(f"Erro ao salvar configuração: {e}")
 
     st.subheader("Remover Adquirente")
+    raw_cfg2 = json.loads(load_config().json())
     to_delete = st.selectbox(
         "Selecione para remover",
-        options=[a["nome"] for a in raw_cfg["adquirentes"]],
+        options=[a["nome"] for a in raw_cfg2["adquirentes"]],
         index=0
     )
     if st.button("🗑️ Remover adquirente selecionado"):
-        raw = json.load(open(CONFIG_PATH, "r", encoding="utf-8"))
-        raw["adquirentes"] = [a for a in raw.get("adquirentes", []) if a["nome"] != to_delete]
+        raw_cfg2["adquirentes"] = [a for a in raw_cfg2.get("adquirentes", []) if a["nome"] != to_delete]
         try:
-            RatesConfig(**raw)
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(raw, f, ensure_ascii=False, indent=2)
+            RatesConfig(**raw_cfg2)
+            save_config(raw_cfg2)
             st.warning(f"Adquirente **{to_delete}** removido.")
         except Exception as e:
             st.error(f"Erro ao remover adquirente: {e}")
