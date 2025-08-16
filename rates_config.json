@@ -1,0 +1,57 @@
+{
+  "adquirentes": [
+    {
+      "nome": "Padrão",
+      "taxas": [
+        {
+          "parcelas": 1,
+          "taxa_percentual_sobre_bruto": 4.2
+        },
+        {
+          "parcelas": 2,
+          "taxa_percentual_sobre_bruto": 6.09
+        },
+        {
+          "parcelas": 3,
+          "taxa_percentual_sobre_bruto": 7.01
+        },
+        {
+          "parcelas": 4,
+          "taxa_percentual_sobre_bruto": 7.91
+        },
+        {
+          "parcelas": 5,
+          "taxa_percentual_sobre_bruto": 8.8
+        },
+        {
+          "parcelas": 6,
+          "taxa_percentual_sobre_bruto": 9.67
+        },
+        {
+          "parcelas": 7,
+          "taxa_percentual_sobre_bruto": 12.59
+        },
+        {
+          "parcelas": 8,
+          "taxa_percentual_sobre_bruto": 13.42
+        },
+        {
+          "parcelas": 9,
+          "taxa_percentual_sobre_bruto": 14.25
+        },
+        {
+          "parcelas": 10,
+          "taxa_percentual_sobre_bruto": 15.06
+        },
+        {
+          "parcelas": 11,
+          "taxa_percentual_sobre_bruto": 15.87
+        },
+        {
+          "parcelas": 12,
+          "taxa_percentual_sobre_bruto": 16.66
+        }
+      ]
+    }
+  ]
+}
